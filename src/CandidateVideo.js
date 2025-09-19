@@ -1,11 +1,9 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import jsPDF from 'jspdf';
-
 import * as blazeface from '@tensorflow-models/blazeface';
 import * as cocoSsd from '@tensorflow-models/coco-ssd';
 import '@tensorflow/tfjs';
-
 
 const CandidateVideo = () => {
   const videoRef = useRef(null);
@@ -123,22 +121,30 @@ const CandidateVideo = () => {
     });
     doc.save('proctoring_report.pdf');
   };
+
   // Timers for focus/absence
   // (removed unused focusLostTimer and absenceTimer)
   const lastFaceCount = useRef(0);
   const lastFocusLost = useRef(false);
   const lastAbsence = useRef(false);
 
+
   // Only log events if recording is active
   const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
   const logEvent = React.useCallback(async (type, message) => {
     if (!recording) return;
-    const timestamp = new Date().toLocaleTimeString();
+    let timestamp = '0:00';
+    if (interviewStart) {
+      const elapsed = Math.floor((Date.now() - interviewStart) / 1000);
+      const mins = Math.floor(elapsed / 60);
+      const secs = elapsed % 60;
+      timestamp = `${mins}:${secs.toString().padStart(2, '0')}`;
+    }
     setEventLog(prev => [
       ...prev,
       { type, message, timestamp }
     ]);
-    // Send to backend if sessionId exists
+    // Backend event logging re-enabled
     if (sessionId) {
       try {
         await fetch(`${API_URL}/sessions/${sessionId}/events`, {
@@ -150,13 +156,61 @@ const CandidateVideo = () => {
         console.error('Failed to log event to backend:', err);
       }
     }
-  }, [recording, sessionId, API_URL]);
+  }, [recording, sessionId, API_URL, interviewStart]);
+
 
   // Helper: check if face is looking at screen (simple: face present, not turned away)
   const isFaceLooking = (prediction) => {
-    // BlazeFace doesn't provide head pose, so we use probability and box size as a proxy
-    return prediction && prediction.probability && prediction.probability[0] > 0.85;
+    // Even more permissive: lower threshold, remove box size, add debug log
+    if (!prediction || !prediction.probability) return false;
+    const prob = prediction.probability[0];
+    // Debug: log probability to console
+    console.log('Face probability:', prob);
+    return prob > 0.5;
   };
+
+  // Audio noise detection (logs event and alerts if loud noise >2s)
+  // Audio noise detection (logs event and alerts if loud noise >2s)
+  const noiseStartRef = useRef(null);
+  const noiseLoggedRef = useRef(false);
+  useEffect(() => {
+    if (!recording || !stream) return;
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioContext.createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+    noiseStartRef.current = null;
+    noiseLoggedRef.current = false;
+    const checkVolume = () => {
+      if (!recording) return;
+      const buffer = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(buffer);
+      let sum = 0;
+      for (let i = 0; i < buffer.length; i++) {
+        const val = (buffer[i] - 128) / 128;
+        sum += val * val;
+      }
+      const rms = Math.sqrt(sum / buffer.length);
+      // Lowered threshold for more sensitivity
+      if (rms > 0.05) {
+        if (!noiseStartRef.current) noiseStartRef.current = Date.now();
+        if (Date.now() - noiseStartRef.current > 2000 && !noiseLoggedRef.current) {
+          logEvent('audio_noise', 'Loud audio/noise detected for >2s');
+          alert('Suspicious activity detected: Loud audio/noise!');
+          noiseLoggedRef.current = true;
+        }
+      } else {
+        noiseStartRef.current = null;
+        noiseLoggedRef.current = false;
+      }
+      requestAnimationFrame(checkVolume);
+    };
+    requestAnimationFrame(checkVolume);
+    return () => {
+      audioContext.close();
+    };
+  }, [recording, stream, logEvent]);
 
   // Run face and object detection, and event logic
   useEffect(() => {
@@ -244,10 +298,23 @@ const CandidateVideo = () => {
           lastAbsence.current = false;
         }
 
-        // Multiple faces
-        if (predictions.length > 1 && lastFaceCount.current <= 1) {
-          logEvent('suspicious', 'Multiple faces detected');
-          alert('Suspicious activity detected: Multiple faces!');
+        // Multiple faces detection with debounce and cooldown
+        const now = Date.now();
+        if (!window.multipleFacesStart) window.multipleFacesStart = null;
+        if (!window.multipleFacesCooldown) window.multipleFacesCooldown = 0;
+        if (predictions.length > 1) {
+          if (!window.multipleFacesStart) window.multipleFacesStart = now;
+          // Only log if detected for >1s and not in cooldown
+          if (
+            now - window.multipleFacesStart > 1000 &&
+            now - window.multipleFacesCooldown > 5000 // 5s cooldown
+          ) {
+            logEvent('suspicious', 'Multiple faces detected');
+            alert('Suspicious activity detected: Multiple faces!');
+            window.multipleFacesCooldown = now;
+          }
+        } else {
+          window.multipleFacesStart = null;
         }
         lastFaceCount.current = predictions.length;
       }
@@ -267,7 +334,7 @@ const CandidateVideo = () => {
       alert('Please enter the candidate name before starting the recording.');
       return;
     }
-    // Create session in backend
+    // Backend session creation re-enabled
     try {
       const res = await fetch(`${API_URL}/sessions`, {
         method: 'POST',
@@ -363,6 +430,7 @@ const CandidateVideo = () => {
             ref={videoRef}
             autoPlay
             playsInline
+            muted
             width={720}
             height={500}
             style={{
