@@ -131,7 +131,7 @@ const CandidateVideo = () => {
 
   // Only log events if recording is active
   const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
-  const logEvent = async (type, message) => {
+  const logEvent = React.useCallback(async (type, message) => {
     if (!recording) return;
     const timestamp = new Date().toLocaleTimeString();
     setEventLog(prev => [
@@ -150,7 +150,7 @@ const CandidateVideo = () => {
         console.error('Failed to log event to backend:', err);
       }
     }
-  };
+  }, [recording, sessionId, API_URL]);
 
   // Helper: check if face is looking at screen (simple: face present, not turned away)
   const isFaceLooking = (prediction) => {
@@ -259,7 +259,7 @@ const CandidateVideo = () => {
     return () => {
       if (animationId) cancelAnimationFrame(animationId);
     };
-  }, [faceModel, objectModel]);
+  }, [faceModel, objectModel, logEvent]);
 
   const startRecording = async () => {
     if (!stream) return;
