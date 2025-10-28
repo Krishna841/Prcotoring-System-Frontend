@@ -13,16 +13,21 @@ function normalizeBaseUrl(raw) {
 const API_URL = normalizeBaseUrl(process.env.REACT_APP_API_URL);
 
 export async function createSession(candidateName) {
-  const response = await fetch(`${API_URL}/sessions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ candidate_name: candidateName })
-  });
-  if (!response.ok) {
-    throw new Error('Failed to create session');
+  try {
+    const response = await fetch(`${API_URL}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidate_name: candidateName })
+    });
+    if (!response.ok) {
+      throw new Error('Failed to create session');
+    }
+    const data = await response.json();
+    return data.id || data._id || data.session_id;
+  } catch (error) {
+    console.error('Session creation failed:', error);
+    return null; // Allow frontend to proceed without backend
   }
-  const data = await response.json();
-  return data.id || data._id || data.session_id;
 }
 
 export async function logSessionEvent(sessionId, event) {
